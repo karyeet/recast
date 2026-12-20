@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="application-name" id="brand" content="$name" data-download="$download">
+  <title>$name • Multiplayer dubbing game</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='30'%3E🎙️%3C/text%3E%3C/svg%3E">
+</head>
+<body class="home">
+  <header>
+    <div id="roombar" hidden>
+      <div class="logo">$first<b>$last</b></div>
+      <button id="invite" class="mini yellow"></button>
+    </div>
+    <button class="mini" id="returnGame" hidden>Home</button>
+    <div class="primaryNav">
+      <button class="mini" id="account"><span data-icon="account"></span>Profile</button>
+      <button class="mini yellow" id="browse"><span data-icon="search"></span>Find clips</button>
+    </div>
+    <nav>
+      <button class="mini circle" id="sound" aria-label="Mute sound effects"></button>
+      <button class="mini" id="help"><span data-icon="help"></span><span>How to play</span></button>
+    </nav>
+  </header>
+  <main id="welcome">
+    <section class="title">
+      <h1 aria-label="$name">
+        <svg viewBox="0 0 710 202" aria-hidden="true" letter-spacing="8">
+          <defs>
+            <linearGradient id="cream" x2="0" y2="100%"><stop offset=".6" stop-color="#fff"/><stop offset="1" stop-color="#d5d2ff"/></linearGradient>
+            <linearGradient id="gold" x2="0" y2="100%"><stop offset=".52" stop-color="#fff431"/><stop offset="1" stop-color="#ffb91b"/></linearGradient>
+            <g id="word" font-family="Luckiest, Nunito, sans-serif" text-anchor="middle" stroke-linejoin="round">$artwork</g>
+          </defs>
+          <g stroke="#130b27" stroke-linejoin="round">
+            <g fill="#ffed22" stroke-width="6">
+              <path d="M48 67 13 27 37 19Z M38 94 3 79 9 63Z M656 67 683 16 699 32Z M665 93 702 65 707 82Z"/>
+            </g>
+            <use href="#word" stroke-width="24" transform="translate(1 13)"/>
+            <use href="#word" stroke="#ff4b83" stroke-width="10" transform="translate(1 9)"/>
+            <use href="#word" stroke-width="17"/>
+          </g>
+          <use href="#word" stroke="#130b27" stroke-width="4" paint-order="stroke"/>
+        </svg>
+      </h1>
+      <p><i></i>The multiplayer dubbing game<i></i></p>
+    </section>
+    <form class="card entry" id="entry">
+      <div class="row nameHeading">
+        <label for="name">Your name</label>
+        <button type="button" id="shuffleName" class="mini" disabled><span data-icon="dice"></span>Shuffle name</button>
+      </div>
+      <div class="name-row">
+        <button type="button" id="avatar" title="Shuffle avatar" aria-label="Shuffle avatar"></button>
+        <input id="name" required maxlength="24" placeholder="Your name" autocomplete="off" disabled>
+      </div>
+      <div id="codeField" hidden>
+        <label for="code">Lobby code</label>
+        <input id="code" maxlength="5" autocomplete="off" placeholder="ABCDE" autocapitalize="characters">
+      </div>
+      <button class="big yellow" id="create"><span data-icon="plus"></span>Create lobby</button>
+      <button class="big cyan" id="join" type="button"><span data-icon="users"></span>Join lobby</button>
+      <button type="button" class="text" id="back" hidden>Back to menu</button>
+    </form>
+    <div class="actions homeTools">
+      <a class="btn mini" href="/editor"><span data-icon="edit"></span>Clip editor</a>
+      <button class="glass" id="check"><span data-icon="mic"></span>Test microphone</button>
+    </div>
+  </main>
+  <main id="profilePage" class="hubPage" hidden></main>
+  <main id="discoverPage" class="hubPage" hidden>
+    <div class="pageTitle"><h1>Find clips</h1><p id="destination"></p></div>
+    <section class="card searchPanel">
+      <form id="searchForm" class="row"><input id="query" type="search" placeholder="Search clips or paste a pack, Workshop or Dub-Off link" maxlength="200" aria-label="Search clips"><button class="yellow"><span data-icon="search"></span>Search</button></form>
+      <div id="filters" class="pills"></div>
+      <div id="countControls">
+        <div class="sortClips">
+          <label for="clipSort">Sort by</label>
+          <select id="clipSort">
+            <option value="">Default order</option>
+            <option value="roleAsc">Fewest roles</option>
+            <option value="roleDesc">Most roles</option>
+            <option value="lineAsc">Fewest lines</option>
+            <option value="lineDesc">Most lines</option>
+          </select>
+        </div>
+        <fieldset>
+          <legend><span data-icon="users"></span>Roles</legend>
+          <div class="countRange">
+            <input id="roleMin" type="number" inputmode="numeric" min="0" step="1" placeholder="Min" aria-label="Minimum roles">
+            <span>to</span>
+            <input id="roleMax" type="number" inputmode="numeric" min="0" step="1" placeholder="Max" aria-label="Maximum roles">
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend><span data-icon="lines"></span>Lines</legend>
+          <div class="countRange">
+            <input id="lineMin" type="number" inputmode="numeric" min="0" step="1" placeholder="Min" aria-label="Minimum lines">
+            <span>to</span>
+            <input id="lineMax" type="number" inputmode="numeric" min="0" step="1" placeholder="Max" aria-label="Maximum lines">
+          </div>
+        </fieldset>
+        <button id="clearCounts" type="button" class="mini">Reset filters</button>
+        <small id="countNotice" role="status" hidden></small>
+      </div>
+      <small id="sceneStatus" role="status" hidden></small>
+      <div class="pills localActions">
+        <button id="localPack" class="mini"><span data-icon="upload"></span>Upload pack</button>
+        <button id="localFolder" class="mini"><span data-icon="movie"></span>Import folder</button>
+        <input id="archiveInput" type="file" accept=".zip,.7z,.rar" hidden>
+        <input id="folderInput" type="file" webkitdirectory multiple hidden>
+        <div id="guestIdentity">
+          <label for="packName">Your name</label>
+          <input id="packName" maxlength="24" placeholder="Your name" autocomplete="off" disabled>
+          <button class="mini" id="shufflePackName" type="button" aria-label="Shuffle name" title="Shuffle name" disabled><span data-icon="dice"></span></button>
+        </div>
+      </div>
+      <small>External packs must be under 100 MB. Locally stored Dub-Off scenes are exempt.</small>
+      <small>ZIP, 7z, RAR or folder · Up to 1 GiB. Programs and unrelated files are skipped. Only supported media and metadata are imported.</small>
+    </section>
+    <div id="packPanel" class="card stack" hidden></div>
+    <div class="row resultsTitle">
+      <h2 id="found" aria-live="polite">Clips</h2>
+      <span id="clipCount"></span>
+    </div>
+    <div class="gallery" id="results" aria-labelledby="found"></div>
+    <p id="catalogError" role="alert"></p>
+    <div id="clipFooter" class="pills" hidden>
+      <span id="loadStatus" role="status"></span>
+      <button id="loadClips" class="mini yellow" aria-controls="results">Load more</button>
+      <button id="continueClips" class="mini" hidden>Continue with available sources</button>
+      <button id="topClips" class="mini">Back to top</button>
+    </div>
+  </main>
+  <main id="game" hidden>
+    <section class="card stack" id="shortlist" aria-label="Clip vote" hidden></section>
+    <section class="card stage" id="gameStage">
+      <div id="stageTitle"></div>
+      <div id="screen"></div>
+      <div id="previewBar" hidden>
+        <span id="previewTime">0:00</span>
+        <input type="range" id="previewSeek" min="0" step="0.01" value="0" aria-label="Seek in video preview">
+        <span id="previewDuration"></span>
+      </div>
+      <div id="reference" hidden></div>
+      <div id="transport"></div>
+    </section>
+    <aside>
+      <section class="card" id="cast">
+        <div class="row"><h3>Roles</h3><b id="roleCount"></b></div>
+        <div id="roleVote" hidden></div>
+        <div id="roles" class="list"></div>
+        <div id="start"></div>
+      </section>
+      <section class="card" id="crew"></section>
+    </aside>
+    <div class="foot" id="foot"></div>
+  </main>
+  <dialog id="dialog" class="card"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

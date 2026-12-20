@@ -1,0 +1,69 @@
+services:
+  game:
+    build:
+      context: .
+      target: game
+    init: true
+    environment:
+      GAME_NAME: "${GAME_NAME:-}"
+      DUB_PUBLIC_ORIGIN: "${DUB_PUBLIC_ORIGIN:-}"
+    pids_limit: 512
+    ulimits:
+      core: 0
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=256m
+    ports:
+      - "127.0.0.1:8765:8765"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./.data:/app/.data
+      - ./.sessions:/app/.sessions
+      - ./config:/app/config:ro
+
+  scenes:
+    profiles: ["scenes"]
+    build:
+      context: .
+      target: game
+    environment:
+      GAME_NAME: "${GAME_NAME:-}"
+    command: ["python", "duboff.py"]
+    init: true
+    healthcheck:
+      disable: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./.data/scenes:/app/.data/scenes
+
+  voicerpacks:
+    profiles: ["voicerpacks"]
+    build:
+      context: .
+      target: game
+    environment:
+      GAME_NAME: "${GAME_NAME:-}"
+    command: ["python", "vp_cache.py"]
+    healthcheck:
+      disable: true
+    read_only: true
+    pids_limit: 32
+    mem_limit: 768m
+    ulimits:
+      core: 0
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=32m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./.data/voicerpacks:/app/.data/voicerpacks
+
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      target: tests
+    network_mode: none

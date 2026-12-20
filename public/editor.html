@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clip editor &middot; $name</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="editing">
+  <header>
+    <a class="logo" href="/" aria-label="$name home">$first<b>$last</b></a>
+    <a class="btn mini" href="/">Main menu</a>
+  </header>
+  <main id="editorPage">
+    <div class="pageTitle" id="editorHeading">
+      <div><h1>Clip editor</h1><p>Prepare your video, cast and dialogue in a private draft.</p></div>
+      <div class="pills">
+        <button id="clearDraft" class="mini" disabled>New draft</button>
+        <button id="exportDraft" class="yellow" disabled><span data-icon="download"></span>Export ZIP</button>
+      </div>
+    </div>
+    <section class="card stage">
+      <div class="actions" id="editorSources">
+        <button id="upload" class="cyan"><span data-icon="upload"></span>Upload video</button>
+        <button id="youtube"><span data-icon="youtube"></span>YouTube</button>
+        <button id="openPack"><span data-icon="movie"></span>Open pack</button>
+        <button id="demo">Try demo</button>
+        <input id="packFile" type="file" accept=".zip,.rar,.7z" hidden>
+      </div>
+      <section id="jobProgress" aria-labelledby="jobTitle" hidden>
+        <div class="jobRow"><h3 id="jobTitle"></h3><small id="jobElapsed"></small></div>
+        <div id="jobSteps"></div>
+      </section>
+      <div id="stageTitle"></div>
+      <div id="screen"></div>
+      <div id="previewBar" hidden>
+        <span id="previewTime">0:00</span>
+        <input type="range" id="previewSeek" min="0" step="0.01" value="0" aria-label="Seek in preview">
+        <span id="previewDuration"></span>
+      </div>
+      <div id="transport" aria-live="polite"></div>
+      <small id="draftHint">Drafts expire after two hours of inactivity or a server restart. Export your work to keep it.</small>
+    </section>
+    <aside>
+      <section id="cast" class="card">
+        <div class="row"><h3>Roles</h3><b id="roleCount"></b></div>
+        <div class="list" id="roles"></div>
+        <form id="addRole" class="row">
+          <input id="roleName" maxlength="24" placeholder="Role name" aria-label="Role name" required>
+          <button class="cyan" disabled>Add role</button>
+        </form>
+      </section>
+      <section class="card" id="script"></section>
+    </aside>
+  </main>
+  <dialog id="dialog" class="card"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/editor.js"></script>
+</body>
+</html>

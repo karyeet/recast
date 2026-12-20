@@ -1,0 +1,19 @@
+# Only source, browser assets, and the local demo.
+**
+!accounts.py
+!branding.py
+!catalog.py
+!clipcounts.py
+!vp_cache.py
+!zipmetadata.py
+!duboff.py
+!packs.py
+!server.py
+!speech.py
+!test_game.py
+!public/
+!public/**
+!.tools/
+.tools/**
+!.tools/sample-720.mp4
+!.tools/sample-lines.json
