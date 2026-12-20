@@ -183,7 +183,9 @@ def peaks(folder):
         values=[]
         while raw:=f.readframes(640):
             data=array("h",raw)
-            values.append(round(min(100, math.sqrt(max(map(abs,data))/32768)*120)))
+            # Keep speech dynamics instead of saturating on individual loud samples.
+            rms=math.sqrt(sum(v*v for v in data)/len(data))/32768
+            values.append(round(1000*rms))
     return values
 
 

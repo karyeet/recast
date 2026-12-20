@@ -90,6 +90,63 @@ class GameTests(unittest.TestCase):
             res=c.getresponse()
             return res.status,res.headers,res.read()
 
+    def test_admin_requires_existing_authenticated_account(self):
+        password=server.secrets.token_urlsafe(24)
+        for name in ("karyeet","KARYEET"):
+            self.request(None,"account/register",username=name,password=password,expected=409)
+        outsider=self.request(None,"account/register",username="OtherPlayer",password=password)["user"]
+        other=self.cookie
+        self.request(None,"account/display-name",cookie=other,accountId=outsider["id"],name="karyeet")
+        self.request(None,"account/admin-library",expected=401)
+        self.request(None,"account/admin-library",cookie=other,admin=True,name="karyeet",expected=403)
+        # Simulate a pre-existing account on the deployment, using only the test database.
+        uid=self.request(None,"account/register",username="PriorAccount",password=password)["user"]["id"]
+        with accounts.database() as db:
+            db.execute("UPDATE users SET name='karyeet' WHERE id=?",(uid,))
+        logged=self.request(None,"account/login",username="karyeet",password=password)
+        admin=self.cookie
+        self.assertTrue(logged["user"]["admin"])
+        self.assertTrue(self.request(None,"account/me",cookie=admin)["user"]["admin"])
+        data=server.WORK/"fake.wav"
+        data.write_bytes(b"RIFFtest")
+        for i in range(31):
+            accounts.save(data,{outsider["id"]},dict(name="Scene"),str(i),"Voice",dict(start=1,end=2,text="Hi"))
+        data=server.WORK/"fake.mp4"
+        data.write_bytes(b"movie")
+        accounts.save(data,{outsider["id"],uid},dict(name="Scene",duration=3),"31")
+        def browse(**kw):
+            return self.request(None,"account/admin-library",cookie=admin,**kw)
+        first=browse()
+        self.assertTrue(first["more"])
+        self.assertEqual(len(first["items"]),30)
+        self.assertEqual(len(browse(page=1)["items"]),2)
+        self.assertEqual(len(browse(kind="video")["items"]),1)
+        self.assertEqual(browse(query="missing")["items"],[])
+        browse(page=-1,expected=400)
+        accounts.save(data,{None},dict(name="Guest show",duration=3),"32")
+        accounts.save(data,{None},dict(name="Guest show"),"32","Voice",dict(start=1,end=2,text="Hi"))
+        guests=browse(query="Guest show")["items"]
+        self.assertEqual([(x["kind"],x["owners"]) for x in guests],[("video","Guest-only round")])
+        guest=guests[0]["id"]
+        self.media(guest,admin,404)
+        self.media(guest,other,404)
+        self.assertEqual(self.raw("GET","/admin-media/"+guest,{"Cookie":other})[0],404)
+        accounts.initialize()
+        self.assertEqual(self.raw("GET","/admin-media/"+guest,{"Cookie":admin})[2],b"movie")
+        item=browse(kind="take",query="otherplayer")["items"][0]
+        self.assertEqual(item["owners"],"OtherPlayer")
+        self.media(item["id"],admin,404)
+        url="/admin-media/"+item["id"]
+        for cookie in ("",other):
+            self.assertEqual(self.raw("GET",url,{"Cookie":cookie})[0],404)
+        status,headers,blob=self.raw("GET",url,{"Cookie":admin,"Range":"bytes=0-3"})
+        self.assertEqual((status,blob),(206,b"RIFF"))
+        self.assertIn("no-store",headers["Cache-Control"])
+        self.request(None,"account/remove",item=item["id"],cookie=admin,expected=404)
+        self.request(None,"account/logout",cookie=admin)
+        browse(expected=401)
+        self.assertEqual(self.raw("GET",url,{"Cookie":admin})[0],404)
+
     def test_password_storage_and_rotation(self):
         password=server.secrets.token_urlsafe(24)
         auth=dict(username="PrivateUser",password=password)
@@ -771,6 +828,38 @@ class GameTests(unittest.TestCase):
         check(error?.message.includes('disconnected'),'lost microphone')
         check(s.mode==='idle'&&s.blob===take&&s.url===url,'lost previous take')
         s.dispose()
+        """],check=True,timeout=10)
+
+    @unittest.skipUnless(catalog.os.environ.get("DUB_IMAGE_TESTS")=="1","Docker image smoke test")
+    def test_mic_gain_and_premiere_drift(self):
+        subprocess.run(["deno","eval",r"""
+        import {Screen,micInput,micVolume} from './public/media.js'
+        const assert=(ok,message)=>{if(!ok)throw Error(message)}
+        let volume=null
+        Object.defineProperty(globalThis,'localStorage',{value:{getItem(){return volume}}})
+        assert(micVolume()===100,'unity gain')
+        volume='0'
+        assert(micVolume()===0,'mute')
+        volume='350'
+        const node={connect(){},disconnect(){}}
+        const gain={...node,gain:{value:1}}
+        const meter={...node,getFloatTimeDomainData(data){data.fill(.1*gain.gain.value)}}
+        const input=micInput({createMediaStreamSource:()=>node,createGain:()=>gain,createAnalyser:()=>meter},{})
+        assert(gain.gain.value===2&&Math.abs(input.level()-.2)<.001,'gain and meter')
+        input.close()
+        let now=0
+        const video={currentTime:0,play(){now=.1},pause(){this.paused=true}}
+        globalThis.document={createElement:()=>video}
+        globalThis.setTimeout=cb=>queueMicrotask(cb)
+        const player=new Screen({replaceChildren(){}},{duration:3,file:'test.mp4'})
+        const samples=[]
+        await player.premiere(()=>now,t=>{
+          samples.push([video.playbackRate,t])
+          now=now===.1?1:3
+        })
+        assert(samples[0][0]>1&&samples[0][0]<=1.05,'gentle catch up')
+        assert(samples[1][1]===1&&samples[2][1]===3,'resync and finish')
+        assert(video.paused&&video.playbackRate===1,'cleanup')
         """],check=True,timeout=10)
 
     @unittest.skipUnless(catalog.os.environ.get("DUB_IMAGE_TESTS")=="1","Docker image smoke test")
@@ -1861,6 +1950,15 @@ class GameTests(unittest.TestCase):
         self.request(b,"random-vote",rev=1,enabled=True)
         self.request(b,"leave")
         self.assertEqual(self.request(a,"state")["randomVotes"],[])
+
+    def test_shuffle_balances_line_totals(self):
+        room=server.ROOMS[self.a["code"]]
+        ids=[self.a["me"],self.b["me"]]
+        room.roles=[dict(lines=[{}]*size,owner=ids[0]) for size in (1,1,1,1,1,5)]
+        for _ in range(10):
+            room.random_votes.update(ids)
+            room.check_shuffle()
+            self.assertEqual([sum(len(r["lines"]) for r in room.roles if r["owner"]==p) for p in ids],[5,5])
 
     def test_majority_shuffles_manual_assignments(self):
         self.load_example()

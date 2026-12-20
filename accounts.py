@@ -83,6 +83,11 @@ def current(cookie):
     return dict(row) if row else None
 
 
+def is_admin(user):
+    # Only use the canonical account returned by current() or login().
+    return bool(user and user["name"]=="karyeet")
+
+
 def display_name(uid,name=None,initial=False):
     with database() as db:
         if name is not None:
@@ -138,6 +143,9 @@ def login(data,register,address,previous=""):
     name,password=data.get("username"),data.get("password")
     if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{3,24}",name):
         raise AccountError("Use 3\u201324 letters, numbers, underscores or hyphens for your username.")
+    # A fresh installation must never grant admin to the first person to sign up.
+    if register and name.casefold()=="karyeet":
+        raise AccountError("That username is unavailable.",409)
     minimum=8
     if not isinstance(password,str) or not minimum<=len(password)<=256:
         raise AccountError(f"Use a password between {minimum} and 256 characters.")
@@ -183,7 +191,9 @@ def login(data,register,address,previous=""):
 
 def save(path,owners,clip,round_id,role="",line=None,credits=None):
     owners=set(owners)-{None}
-    if not owners:
+    # Guest-only premieres belong to the server archive, with no personal
+    # library entry. Individual guest voice tracks remain temporary.
+    if not owners and line is not None:
         return
     line=line or {}
     item=secrets.token_urlsafe(24)+path.suffix
@@ -210,6 +220,34 @@ def library(user):
         return [dict(row,credits=json.loads(row["credits"])) for row in db.execute(
             """SELECT m.* FROM library l JOIN media m ON l.media=m.id
                WHERE l.user=? ORDER BY m.created DESC""",(user,))]
+
+
+def admin_library(user,query,kind,page):
+    if not is_admin(user):
+        raise AccountError("Access denied.",403)
+    if (not isinstance(query,str) or len(query)>160 or kind not in ("all","take","video")
+            or type(page) is not int or not 0<=page<=1000000):
+        raise AccountError("Invalid library filter.")
+    size=30
+    with database() as db:
+        rows=db.execute("""
+            SELECT m.*,coalesce(group_concat(u.name, ', '),'Guest-only round') AS owners FROM media m
+            LEFT JOIN library l ON l.media=m.id LEFT JOIN users u ON u.id=l.user
+            WHERE (?='all' OR m.kind=?)
+            GROUP BY m.id
+            HAVING ?='' OR instr(lower(m.title||' '||m.role||' '||m.words||' '||m.credits||' '||owners),lower(?))>0
+            ORDER BY m.created DESC,m.id LIMIT ? OFFSET ?
+        """,(kind,kind,query,query,size+1,page*size)).fetchall()
+    return dict(items=[dict(row,credits=json.loads(row["credits"])) for row in rows[:size]],
+                more=len(rows)>size)
+
+
+def admin_lookup(user,item):
+    if not is_admin(user):
+        return None
+    with database() as db:
+        row=db.execute("SELECT id FROM media WHERE id=?",(item,)).fetchone()
+    return ROOT/row[0] if row else None
 
 
 def lookup(user,item):

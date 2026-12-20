@@ -6,6 +6,33 @@ export const micEffects = [
   {key:'echoCancellation', label:'Echo cancellation', hint:'Reduces sound picked up from speakers.'}
 ]
 
+export function micVolume(){
+  const value=Number(localStorage.getItem('dubMic.volume')??100)
+  return Number.isFinite(value)?Math.min(200,Math.max(0,value)):100
+}
+
+// The test meter and the recorder sample the same post-gain signal.
+// Nothing connects to the loudspeakers.
+export function micInput(context,stream){
+  const source=context.createMediaStreamSource(stream)
+  const gain=context.createGain(),meter=context.createAnalyser()
+  gain.gain.value=micVolume()/100
+  meter.fftSize=2048
+  const data=new Float32Array(meter.fftSize)
+  source.connect(gain)
+  gain.connect(meter)
+  return {
+    gain,
+    level(){
+      meter.getFloatTimeDomainData(data)
+      let sum=0
+      for(const v of data)sum+=v*v
+      return Math.sqrt(sum/data.length)
+    },
+    close(){source.disconnect();gain.disconnect();meter.disconnect()}
+  }
+}
+
 export function micConstraints(){
   const supported=navigator.mediaDevices?.getSupportedConstraints?.()
   const audio={}
@@ -87,17 +114,29 @@ export class Screen {
     try{await this.video.play()}finally{this.video.pause();this.video.volume=1}
     await this.cue(false)
   }
-  async premiere(seconds){
-    this.video.muted=false
-    this.video.currentTime=Math.max(0,seconds())
-    await this.play()
-    while(!this.dead && seconds()<this.clip.duration){
-      const expected=seconds()
-      if(Math.abs(this.time-expected)>.18&&!this.video.seeking)this.video.currentTime=expected
-      if(this.video.paused&&!this.video.ended)await this.video.play()
-      await sleep(200)
+  async premiere(seconds,progress){
+    const video=this.video
+    video.muted=false
+    const position=()=>Math.max(0,Math.min(seconds(),this.clip.duration))
+    if(Math.abs(this.time-position())>.04)video.currentTime=position()
+    try{
+      await this.play()
+      while(!this.dead&&seconds()<this.clip.duration){
+        const drift=position()-this.time
+        if(!video.seeking&&!video.ended){
+          // Avoid repeated small seeks, which can interrupt the audio.
+          if(Math.abs(drift)>.2)video.currentTime=position()
+          video.playbackRate=Math.abs(drift)<.025?1:1+Math.max(-.05,Math.min(.05,drift*.6))
+          if(video.paused)await video.play()
+        }
+        progress(Math.min(this.clip.duration,Math.max(0,this.time)))
+        await sleep(80)
+      }
+      if(!this.dead)progress(this.clip.duration)
+    }finally{
+      video.playbackRate=1
+      this.stop()
     }
-    this.stop()
   }
 }
 
@@ -123,6 +162,11 @@ export class Session{
   finish(){
     if(this.recorder?.state==='recording')this.recorder.stop()
     release(this.stream)
+    release(this.output?.stream)
+    this.input?.close()
+    this.context?.close()
+    this.context=this.output=this.input=null
+    this.liveTrace=null
     this.audio?.pause()
     this.screen.stop()
   }
@@ -140,20 +184,31 @@ export class Session{
     this.status('loading',recording?'Getting your microphone ready…':'Loading clip…')
     try{
       if(recording){
+        if(globalThis.AudioContext){
+          this.context=new AudioContext({latencyHint:'interactive'})
+          await this.context.resume()
+          if(!active())return
+        }
         const stream=await microphone()
         if(!active()){release(stream);return}
         this.stream=stream
+        if(this.context){
+          this.input=micInput(this.context,stream)
+          this.output=this.context.createMediaStreamDestination()
+          this.input.gain.connect(this.output)
+        }
       }
       await screen.cue(type!=='preview'&&!(recording&&this.guide),position)
       if(!active())return
       let blob,started,recorderError=false
+      const levels=recording?new Float32Array(Math.ceil(screen.duration*25)):null
       const checkMic=()=>{
         if(!this.stream.getAudioTracks().some(track=>track.readyState==='live')||recorderError)
           throw Error('Microphone disconnected. Check your microphone and record this line again.')
       }
       if(recording){
         checkMic()
-        const rec=this.recorder=new MediaRecorder(this.stream)
+        const rec=this.recorder=new MediaRecorder(this.output?.stream||this.stream)
         rec.onerror=()=>{recorderError=true}
         blob=new Promise(resolve=>{
           const chunks=[]
@@ -163,29 +218,39 @@ export class Session{
         for(let n=3;n>0;n--){
           checkMic()
           this.status('count','Recording in '+n+'…')
-          await sleep(950)
+          await sleep(n===1?700:1000)
           if(!active())return
         }
         checkMic()
         rec.start()
         started=performance.now()
+        // Capture a lead-in while still counting down. Trim it from review and mix.
+        await sleep(300)
+        if(!active())return
+        checkMic()
+        this.liveTrace=levels
       }else if(review){
         this.audio=new Audio(this.url)
         await screen.waitFor(()=>this.audio.readyState>=2,()=>!active())
         this.audio.currentTime=Math.max(0,this.offset)
+        await screen.waitFor(()=>!this.audio.seeking&&this.audio.readyState>=2,()=>!active())
       }
-      await screen.play()
+      if(review)await Promise.all([screen.play(),this.audio.play()])
+      else await screen.play()
       if(!active())return
       const lead=recording?(performance.now()-started)/1000-screen.time:0
-      if(review)await this.audio.play()
       let last=-1
       while(active()&&!screen.ended&&!this.early){
         if(screen.error)throw screen.error
         if(recording)checkMic()
         const t=Math.max(0,screen.time)
-        if(recording && Math.abs((performance.now()-started)/1000-lead-t)>.65)
+        if(recording&&this.input){
+          const index=Math.floor(t*25)
+          if(index<levels.length)levels[index]=Math.max(levels[index],this.input.level())
+        }
+        if(recording && Math.abs((performance.now()-started)/1000-lead-t)>.15)
           throw Error('Playback stalled. Please retake this role.')
-        if(review&&Math.abs(this.audio.currentTime-this.offset-t)>.25&&!this.audio.ended)
+        if(review&&!this.audio.seeking&&Math.abs(this.audio.currentTime-this.offset-t)>.08&&!this.audio.ended)
           this.audio.currentTime=Math.max(0,t+this.offset)
         if(Math.floor(t)!==last){
           last=Math.floor(t)
@@ -202,6 +267,7 @@ export class Session{
         if(!active())return
         if(recorderError||!take.size)throw Error('No audio recorded. Check your microphone.')
         if(this.url)URL.revokeObjectURL(this.url)
+        this.trace=levels
         this.blob=take
         this.url=URL.createObjectURL(take)
         this.offset=lead

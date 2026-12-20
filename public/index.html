@@ -13,6 +13,7 @@
     <div id="roombar" hidden>
       <div class="logo">$first<b>$last</b></div>
       <button id="invite" class="mini yellow"></button>
+      <div class="foot" id="foot"></div>
     </div>
     <button class="mini" id="returnGame" hidden>Home</button>
     <div class="primaryNav">
@@ -130,10 +131,11 @@
       <span id="loadStatus" role="status"></span>
       <button id="loadClips" class="mini yellow" aria-controls="results">Load more</button>
       <button id="continueClips" class="mini" hidden>Continue with available sources</button>
-      <button id="topClips" class="mini">Back to top</button>
     </div>
+    <button id="topClips" class="mini cyan" hidden>&uarr; Back to top</button>
   </main>
   <main id="game" hidden>
+    <section id="lineProgress" aria-label="Recording progress" hidden></section>
     <section class="card stack" id="shortlist" aria-label="Clip vote" hidden></section>
     <section class="card stage" id="gameStage">
       <div id="stageTitle"></div>
@@ -155,7 +157,6 @@
       </section>
       <section class="card" id="crew"></section>
     </aside>
-    <div class="foot" id="foot"></div>
   </main>
   <dialog id="dialog" class="card"></dialog>
   <div id="toast" role="status" hidden></div>

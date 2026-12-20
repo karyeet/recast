@@ -794,8 +794,13 @@ class Room(ClipWorkspace):
         rng=secrets.SystemRandom()
         rng.shuffle(players)
         rng.shuffle(roles)
-        for i,role in enumerate(roles):
-            role["owner"]=players[i%len(players)]
+        # Largest roles first. Randomize ties without splitting any character.
+        loads=dict.fromkeys(players,0)
+        roles.sort(key=lambda role:len(role["lines"]),reverse=True)
+        for role in roles:
+            owner=min(players,key=loads.get)
+            role["owner"]=owner
+            loads[owner]+=len(role["lines"])
         self.random_votes.clear()
         self.shuffle_count+=1
 
@@ -1168,7 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get("X-Dub")!="1"):
                 self.send({"error":"Invalid request origin."},403)
                 return False
-        elif self.path.startswith(("/media/","/library/")) and site not in (None,"same-origin","none"):
+        elif self.path.startswith(("/media/","/library/","/admin-media/")) and site not in (None,"same-origin","none"):
             self.send({"error":"Invalid media origin."},403)
             return False
         return True
@@ -1262,6 +1267,8 @@ class Handler(BaseHTTPRequestHandler):
             user,value=accounts.login(data,op=="register",self.address,cookie)
             self.new_cookie=value
         if op in ("me","register","login"):
+            if accounts.is_admin(user):
+                user["admin"]=True
             return {"user":user,"displayName":accounts.display_name(user["id"]) if user else None}
         if op=="display-name":
             check(user,"Sign in again to save your display name.",401)
@@ -1275,6 +1282,8 @@ class Handler(BaseHTTPRequestHandler):
             self.new_cookie=""
             return {"user":None}
         check(user,"Sign in to access your library.",401)
+        if op=="admin-library":
+            return accounts.admin_library(user,data.get("query",""),data.get("kind","all"),data.get("page",0))
         if op=="remove":
             accounts.remove(user["id"],data["item"])
         if op in ("library","remove"):
@@ -1548,10 +1557,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = self.path.partition("?")[0]
-        private=url.startswith("/library/")
+        private=url.startswith(("/library/","/admin-media/"))
         if private:
             user=accounts.current(self.cookie())
-            path=accounts.lookup(user["id"],url[9:]) if user else None
+            if url.startswith("/admin-media/"):
+                path=accounts.admin_lookup(user,url.removeprefix("/admin-media/"))
+            else:
+                path=accounts.lookup(user["id"],url[9:]) if user else None
         elif url in ("/editor","/editor/"):
             path=EDITOR_INDEX
         elif url.startswith("/media/"):

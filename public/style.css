@@ -247,7 +247,19 @@ textarea{font:700 1rem Nunito;resize:vertical;min-height:85px}
 .booth #stageTitle{grid-area:title}
 .booth #transport{grid-area:deck;display:flex;flex-direction:column;gap:16px}
 .booth #reference{grid-area:ref;min-width:0}
-.booth .foot{margin:26px 0}
+#topClips{position:fixed;right:clamp(14px,4vw,52px);bottom:max(20px,env(safe-area-inset-bottom));z-index:5;box-shadow:0 4px 16px var(--ink)}
+#discoverPage{padding-bottom:85px}
+#roombar .foot{gap:8px;justify-content:flex-start}
+#lineProgress{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(168px,100%),1fr));gap:8px}
+.booth #lineProgress{margin-bottom:14px}
+.lineCount{padding:9px 14px;border:1px solid var(--line);border-radius:14px;background:var(--field);min-width:0}
+.lineCount .row{flex-wrap:nowrap;justify-content:space-between;font-size:.94rem}
+.lineCount strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lineCount span{color:var(--cyan);white-space:nowrap;font-variant-numeric:tabular-nums}
+.lineCount progress,#premiereBar{display:block;height:10px;margin-top:4px}
+.lineCount.complete progress{accent-color:#60e5a3}
+.lineCount.complete span{color:#60e5a3}
+@media(max-width:600px){#lineProgress{grid-template-columns:repeat(2,minmax(0,1fr))}.lineCount{padding:6px 9px}}
 #myLines{background:var(--yellow);padding:9px 15px}
 .booth .badge{border-radius:25px;padding:7px 14px;background:var(--purple-panel);color:#e5d6ff;font-weight:900}
 .transcript,.signal{border-radius:17px;padding:clamp(15px,1.6vw,24px)}
@@ -275,7 +287,12 @@ textarea{font:700 1rem Nunito;resize:vertical;min-height:85px}
 .signal{background:var(--field);border:2px solid var(--line)}
 #guide{font-size:.84rem;min-height:34px;padding:6px 11px}
 #wave{position:relative;height:clamp(80px,11vh,150px);margin:15px 0 0;display:flex;align-items:center;justify-content:center;background:linear-gradient(transparent 49.4%,var(--line) 50%,transparent 50.6%),repeating-linear-gradient(90deg,var(--raised) 0 1px,transparent 1px 10%);gap:1px;overflow:hidden}
-#wave b{flex:1;background:var(--violet);border-radius:3px}
+#wave canvas{position:absolute;inset:0;width:100%;height:100%}
+#takeWave{opacity:.8}
+.waveKey{color:var(--violet)}
+.waveKey em{color:var(--cyan);font-style:normal;margin-left:10px}
+#micGain{width:100%;accent-color:var(--cyan);padding:0}
+#gainValue{color:var(--cyan);font-variant-numeric:tabular-nums}
 #needle{position:absolute;height:100%;width:3px;left:0;background:var(--pink);box-shadow:0 0 0 1px var(--ink)}
 #timer{white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:900px){

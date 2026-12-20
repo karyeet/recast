@@ -2,7 +2,7 @@ import {setupNames} from './names.js'
 import {ClipFeed,selectClips,cachedPages,choicerLink,voicerPacksLink,duboffLink,countLabel} from './clips.js'
 import {workshopLink,manifestDexUrl} from './workshop.js'
 import {icon,face} from './art.js'
-import {Screen,Session,microphone,micConstraints,micEffects,release} from './media.js'
+import {Screen,Session,microphone,micConstraints,micEffects,micInput,micVolume,release} from './media.js'
 
 import {$,esc,toast,error,bind,set,button,modal,close,confirmAction,timestamp} from './ui.js'
 const gameName=$('brand').content
@@ -52,13 +52,16 @@ function micTest(){
     </label>`).join('')
   function stopTest(){
     cancelAnimationFrame(loop)
-    source?.disconnect()
+    source?.close()
     release(stream)
   }
   modal('Mic settings',`
     <select aria-label="Microphone" id="micDevice" hidden></select>
     <div><p id="micInfo" role="status">Allow microphone access in your browser.</p>
       <meter aria-label="Microphone level" id="volume" min="0" max="1" value="0"></meter></div>
+    <div><label class="row" for="micGain">Mic input volume <output id="gainValue" for="micGain"></output></label>
+      <input id="micGain" type="range" min="0" max="200" step="1">
+      <small>100% is the original level. Higher levels may distort loud voices.</small></div>
     <div class="micOptions">${switches}</div>
     <small>Settings are saved in this browser. The mic test stays on your device.</small>
     ${button('done','Done','cyan')}`,()=>{
@@ -67,6 +70,14 @@ function micTest(){
     })
   bind('done',close)
   const info=$('micInfo'), picker=$('micDevice'), volume=$('volume')
+  const gain=$('micGain')
+  gain.value=micVolume()
+  $('gainValue').textContent=gain.value+'%'
+  gain.oninput=()=>{
+    localStorage.setItem('dubMic.volume',gain.value)
+    $('gainValue').textContent=gain.value+'%'
+    if(source)source.gain.gain.value=gain.valueAsNumber/100
+  }
   const controls=micEffects.map(effect=>({...effect,input:$(effect.key),note:$(effect.key+'Hint')}))
   function showSettings(track){
     const requested=micConstraints()
@@ -100,13 +111,10 @@ function micTest(){
       picker.hidden=!devices.length
       picker.value=showSettings(stream.getAudioTracks()[0])||devices[0]?.deviceId
       context ||= new AudioContext()
-      const meter=context.createAnalyser(),data=new Uint8Array(1024)
-      source=context.createMediaStreamSource(stream)
-      source.connect(meter)
+      source=micInput(context,stream)
       info.textContent='Speak to check your microphone level.'
       const tick=()=>{
-        meter.getByteTimeDomainData(data)
-        volume.value=Math.min(1,Math.max(...data.map(x=>Math.abs(x-128)))/65)
+        volume.value=Math.min(1,source.level()*4)
         loop=requestAnimationFrame(tick)
       }
       tick()
@@ -329,14 +337,33 @@ function render(){
   ).join('')+'</div>')
   for(const p of players)bind('kick'+p.id,()=>confirmAction('Remove player?','Remove '+esc(p.name)+' from the lobby?',()=>api('kick',{id:p.id})))
   const takeover=!players.find(p=>p.id===state.host)?.online
-  set('foot',button('leave','Leave lobby','glass')+(takeover?button('takeover','Become host','glass'):'')+
-    (isHost&&!lobby&&phase!=='finished'?button('reset','Back to lobby','glass'):''))
+  set('foot',button('leave','Leave lobby','mini glass')+(takeover?button('takeover','Become host','mini glass'):'')+
+    (isHost&&!lobby&&phase!=='finished'?button('reset','Back to lobby','mini glass'):''))
   bind('leave',()=>confirmAction('Leave lobby?','Unsubmitted takes will be lost.',async()=>{await api('leave');home()}))
   bind('takeover',()=>api('takeover'))
   bind('reset',()=>confirmAction('Back to lobby?','This clears all takes and the current mix for everyone.',()=>api('reset')))
+  $('lineProgress').hidden=phase!=='recording'
+  if(phase==='recording')renderLineProgress(players,roles)
   if(state.selecting)return renderBallot()
   set('shortlist','')
   updateStudio()
+}
+function renderLineProgress(players,roles){
+  const totals=new Map(players.map(p=>[p.id,{done:0,total:0}]))
+  for(const role of roles){
+    const count=totals.get(role.owner)
+    if(!count)continue
+    count.total+=role.lines.length
+    for(const line of role.lines)if(line.done)count.done++
+  }
+  set('lineProgress',players.map(p=>{
+    const {done,total}=totals.get(p.id)
+    const label=esc(p.name)+(p.id===auth.me?' (you)':'')
+    return '<div class="lineCount'+(total&&done===total?' complete':'')+'"><div class="row"><strong>'+
+      label+'</strong><span>'+(total?done+' / '+total:'Audience')+'</span></div>'+
+      (total?'<progress aria-label="'+label+' lines kept" value="'+done+'" max="'+total+'"></progress>':'')+
+      (!p.online?'<small>Offline</small>':'')+'</div>'
+  }).join(''))
 }
 function renderRoleVote(){
   const {players,roles,randomVotes,shuffleCount}=state
@@ -346,7 +373,7 @@ function renderRoleVote(){
   const result=shuffleCount?'<small class="shuffleResult" role="status">Shuffle #'+shuffleCount+
     (mine.length?' &middot; Your roles: '+mine.join(', '):' &middot; No role assigned to you')+'</small>':''
   set('roleVote','<div class="row"><strong>Random roles</strong><b>'+randomVotes.length+' / '+needed+' votes</b></div>'+
-    '<small>A majority shuffles all roles across the lobby, including claimed roles.</small>'+
+    '<small>A majority reshuffles every role, including claimed roles, to balance line counts.</small>'+
     button('randomVote',voted?'Undo vote':'Vote for random roles',voted?'cyan':'','dice',state.busy)+result)
   $('randomVote').setAttribute('aria-pressed',String(voted))
   bind('randomVote',()=>api('random-vote',{enabled:!voted,shuffleCount}))
@@ -455,12 +482,16 @@ function updateStudio(){
   else if(phase==='error')html=status('Could not combine the recordings.')+(host()?button('retry','Retry mix','yellow'):'')
   else if(phase==='ready'){
     const ready=players.find(p=>p.id===auth.me)?.ready
-    html=status(players.filter(p=>p.ready).length+' of '+players.length+' ready · The show starts when everyone is ready.')+
+    const count=players.filter(p=>p.ready).length
+    html='<progress aria-label="Players ready to watch" max="'+players.length+'" value="'+count+'"></progress>'+
+      status(count+' of '+players.length+' ready · The show starts when everyone is ready.')+
       (ready?status('You’re ready! Keep this tab open.','live'):button('ready','Ready to watch','big yellow','play'))
   }else if(phase==='playing'){
     if(playKey!==state.start){
       playKey=state.start
-      set('transport','<div class="status live" id="countdown"></div>'+button('resume','Join playback','yellow','play'))
+      set('transport','<div class="status live" id="countdown"></div>'+
+        '<div><div class="row"><span id="premiereTime">0:00</span><span>'+timestamp(clip.duration)+'</span></div>'+
+        '<progress id="premiereBar" aria-label="Premiere playback" value="0" max="'+clip.duration+'"></progress></div>'+button('resume','Join playback','yellow','play'))
       $('resume').insertAdjacentHTML('afterend',mixDownload(mix))
       $('resume').hidden=true
       premiere(playKey)
@@ -504,7 +535,11 @@ async function premiere(start){
     if(playKey!==start)return
     countdown.textContent='Playing together'
     resume.hidden=true
-    try{await player.premiere(seconds)}
+    const bar=$('premiereBar'),time=$('premiereTime')
+    try{await player.premiere(seconds,t=>{
+      bar.value=t
+      time.textContent=timestamp(t)
+    })}
     catch(e){if(playKey===start){resume.hidden=false;countdown.textContent='Tap to sync with the group.'}}
   }
   resume.onclick=run
@@ -567,10 +602,10 @@ function signIn(register=false){
     }
   }
 }
-function libraryDownload(item){
+function libraryDownload(item,base){
   const filename=(item.title+'-'+(item.role||'dub')).replace(/[^a-z0-9_-]+/gi,'-')+
     (item.kind==='video'?'.mp4':'-'+Math.floor(item.start*1000)+'.wav')
-  return '<a href="/library/'+item.id+'" class="btn mini" download="'+filename+'">'+icon('download')+'Download</a>'
+  return '<a href="'+base+item.id+'" class="btn mini" download="'+filename+'">'+icon('download')+'Download</a>'
 }
 function libraryDate(item){
   return new Date(item.created*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
@@ -600,15 +635,20 @@ function renderBooth(line,mine){
     for(const x of mine)bind('go'+x.id,()=>{close();change(x)})
   })
   const bars=lines.map(x=>'<i class="'+(x.id===selected?'here':x.done?'done':'')+'" style="left:'+100*x.start/state.clip.duration+'%;width:'+100*(x.end-x.start)/state.clip.duration+'%"></i>').join('')
-  const samples=state.peaks.slice(Math.floor(line.start*25),Math.ceil(line.end*25))
-  const wave=samples.length?samples.map(v=>'<b style="height:'+Math.max(1,v)+'%"></b>').join(''):'<span>Line timing</span>'
   const refKey=[state.rev,line.id,guide,lines.length].join('-')
   if($('reference').dataset.key!==refKey){
     $('reference').dataset.key=refKey
-    $('reference').innerHTML='<div class="timeline">'+bars+'</div><div class="signal"><div class="row"><strong>Original <span>(reference audio)</span></strong>'+
+    $('reference').innerHTML='<div class="timeline">'+bars+'</div><div class="signal"><div class="row"><strong class="waveKey">Original <em>Your mic</em></strong>'+
       '<div class="row">'+button('guide',guide?'Guide on':'Guide off','mini',guide?'sound':'mute')+'<span id="timer"></span></div></div>'+
-      '<div id="wave">'+wave+'<i id="needle"></i></div></div>'
+      '<div id="wave"><canvas id="originalWave" aria-label="Original audio"></canvas>'+
+      '<canvas id="takeWave" aria-label="Microphone audio"></canvas><i id="needle"></i></div></div>'
+    const from=line.start*25
+    const samples=state.peaks.slice(Math.floor(from),Math.ceil(line.end*25))
+    const sorted=samples.filter(v=>v>0).sort((a,b)=>a-b)
+    const scale=sorted[Math.floor(sorted.length*.98)]||1
+    drawWave($('originalWave'),samples,scale,'#ad95d0',from%1)
   }
+  drawWave($('takeWave'),session.liveTrace||session.trace,.24,'#56dfed')
   $('guide').disabled=!idle
   bind('guide',()=>{guide=!guide;session.guide=guide;renderBooth(line,mine);if(guide)toast('Use headphones to keep the guide out of your take.')})
   session.guide=guide
@@ -658,6 +698,24 @@ function renderBooth(line,mine){
     }finally{sending=false;render()}
   })
 }
+// Both layers use 40 ms bins relative to the same video cue. Limit the
+// number of painted columns even when a pack has a very long line.
+function drawWave(canvas,values,scale,color,shift=0){
+  const width=canvas.width=1200,height=canvas.height=200
+  if(!values?.length)return
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle=color
+  const count=screen.duration*25
+  const stride=Math.max(1,Math.ceil(count/400))
+  const step=width/count
+  for(let i=0;i<values.length;i+=stride){
+    let peak=0
+    for(let j=i;j<Math.min(i+stride,values.length);j++)peak=Math.max(peak,values[j])
+    if(!peak)continue
+    const h=Math.max(2,height*Math.min(.98,.9*(peak/scale)**1.25))
+    ctx.fillRect((i-shift)*step,(height-h)/2,Math.max(1,step*stride*.78),h)
+  }
+}
 function lineTime(seconds){
   const tenths=Math.round(seconds*10)
   return timestamp(tenths/10)+'.'+tenths%10
@@ -665,6 +723,7 @@ function lineTime(seconds){
 setInterval(()=>{
   if(!document.body.classList.contains('booth')||!session||!$('needle'))return
   const t=session.mode==='idle'?0:Math.min(Math.max(0,screen.time),screen.duration)
+  if(session.liveTrace)drawWave($('takeWave'),session.liveTrace,.24,'#56dfed')
   $('needle').style.left=(100*t/screen.duration)+'%'
   $('timer').textContent=lineTime(t)+' / '+lineTime(screen.duration)
 },50)
@@ -714,6 +773,7 @@ function showPage(page){
   $('browse').classList.toggle('cyan',page==='discover')
   document.title=(page==='profile'?'Profile · ':page?'Find clips · ':'')+gameName
   window.scrollTo(0,page==="discover"?clipScroll:0)
+  updateTopButton()
   if(page==='profile'){
     $('profilePage').innerHTML='<div class="card">Loading profile…</div>'
     loadAccount().then(()=>{if(view==='profile')return account?library():signIn()}).catch(error)
@@ -727,6 +787,67 @@ bind('account',()=>navigate('profile'))
 bind('browse',()=>navigate('discover'))
 bind('returnGame',()=>navigate(''))
 
+function historyRow(item,admin=false){
+  const base=admin?'/admin-media/':'/library/'
+  const video=item.kind==='video'
+  const media=video?'video':'audio'
+  const detail=video?item.credits.map(c=>esc(c.name)+' as '+esc(c.role)).join(' · '):esc(item.words)
+  return `<article class="recordRow">
+    <div class="recordInfo">
+      <span class="typeTag ${video?'movieTag':''}">${video?'Group video':admin?'Kept take':'My take'}</span>
+      ${admin?'<small>'+esc(item.owners)+'</small>':''}
+      <h3>${esc(item.title)}</h3>
+      <small>${libraryDate(item)} · ${timestamp(Math.ceil(item.duration))}</small>
+      <p>${video?'':'<b>'+esc(item.role)+' · '+timestamp(item.start)+'</b> '}${detail}</p>
+      <div class="pills">${libraryDownload(item,base)}${admin?'':button('remove'+item.id,'Remove','mini')}</div>
+    </div>
+    <${media} controls playsinline preload="none" src="${base}${item.id}"></${media}>
+  </article>`
+}
+
+function adminDubs(){
+  if(!account?.admin||view!=='profile')return
+  $('profilePage').innerHTML=`
+    <div class="pageTitle"><h1>Admin &middot; All dubs</h1>${button('myLibrary','My profile','mini')}</div>
+    <section class="card stack historyPanel">
+      <form class="pills" id="adminSearch">
+        <input type="search" id="adminQuery" maxlength="160" placeholder="Title, account, role or line" aria-label="Search all dubs">
+        <select id="adminKind" aria-label="Recording type"><option value="all">All recordings</option>
+          <option value="video">Group videos</option><option value="take">Kept takes</option></select>
+        ${button('searchDubs','Search','cyan')}
+      </form>
+      <div id="historyList"></div><div id="adminPages" class="pills"></div>
+    </section>`
+  const list=$('historyList')
+  let generation=0,query='',kind='all'
+  async function load(page){
+    const key=++generation
+    list.innerHTML='<p>Loading recordings...</p>'
+    set('adminPages','')
+    try{
+      const {items,more}=await accountRequest('admin-library',{page,query,kind})
+      if(!list.isConnected||key!==generation)return
+      list.innerHTML=items.map(item=>historyRow(item,true)).join('')||'<p>No saved recordings found.</p>'
+      set('adminPages',button('adminPrev','Previous','mini','',page===0)+'<span>Page '+(page+1)+'</span>'+
+        button('adminNext','Next','mini','',!more))
+      bind('adminPrev',()=>load(page-1))
+      bind('adminNext',()=>load(page+1))
+      window.scrollTo(0,0)
+    }catch(e){
+      if(list.isConnected&&key===generation)list.textContent=e.message
+    }
+  }
+  bind('myLibrary',()=>showPage('profile'))
+  $('adminSearch').onsubmit=e=>{
+    e.preventDefault()
+    query=$('adminQuery').value.trim()
+    kind=$('adminKind').value
+    load(0)
+  }
+  $('adminKind').onchange=()=>$('adminSearch').requestSubmit()
+  return load(0)
+}
+
 async function library(mode='all'){
   const {items}=await accountRequest('library')
   if(view!=='profile')return
@@ -735,7 +856,8 @@ async function library(mode='all'){
   const total=takes.reduce((sum,x)=>sum+x.duration,0)
   const stats=[['Group videos',videos.length],['Kept takes',takes.length],['Roles played',roles.size],['Recorded time',timestamp(Math.round(total))]]
   $('profilePage').innerHTML=`
-    <div class="pageTitle"><h1>Your profile</h1></div>
+    <div class="pageTitle"><h1>Your profile</h1>
+      ${account.admin?button('adminDubs','Admin &middot; All dubs','cyan'):''}</div>
     <section class="card identity">
       <div class="row"><div class="person">${face(avatar)}<div><h2>${esc(account.name)}</h2><small>Stats from your saved history</small></div></div>
         ${auth?button('backLobby','Return to game','mini'):button('logout','Sign out','mini')}</div>
@@ -754,21 +876,7 @@ async function library(mode='all'){
     const q=$('historyQuery').value.toLowerCase()
     const shown=items.filter(x=>(mode==='all'||x.kind===mode)&&
       [x.title,x.role,x.words,...x.credits.map(c=>c.name+' '+c.role)].join(' ').toLowerCase().includes(q))
-    list.innerHTML=shown.map(item=>{
-      const video=item.kind==='video'
-      const media=video?'video':'audio'
-      const detail=video?item.credits.map(c=>esc(c.name)+' as '+esc(c.role)).join(' · '):esc(item.words)
-      return `<article class="recordRow">
-        <div class="recordInfo">
-          <span class="typeTag ${video?'movieTag':''}">${video?'Group video':'My take'}</span>
-          <h3>${esc(item.title)}</h3>
-          <small>${libraryDate(item)} · ${timestamp(Math.ceil(item.duration))}</small>
-          <p>${video?'':'<b>'+esc(item.role)+' · '+timestamp(item.start)+'</b> '}${detail}</p>
-          <div class="pills">${libraryDownload(item)}${button('remove'+item.id,'Remove','mini')}</div>
-        </div>
-        <${media} controls playsinline preload="none" src="/library/${item.id}"></${media}>
-      </article>`
-    }).join('')||'<div class="status">'+(items.length?'No recordings match this filter.':'Your videos and kept takes will appear here after you play.')+'</div>'
+    list.innerHTML=shown.map(item=>historyRow(item)).join('')||'<div class="status">'+(items.length?'No recordings match this filter.':'Your videos and kept takes will appear here after you play.')+'</div>'
     for(const item of shown)bind('remove'+item.id,()=>confirmAction('Remove from history?',item.kind==='video'?
       'This removes your copy. Other players keep theirs.':'This deletes your saved take. Completed videos stay unchanged.',async()=>{
         list.querySelectorAll('video,audio').forEach(m=>{m.pause();m.removeAttribute('src');m.load()})
@@ -778,6 +886,7 @@ async function library(mode='all'){
   }
   display()
   $('historyQuery').oninput=display
+  if(account.admin)bind('adminDubs',adminDubs)
   bind('backLobby',()=>navigate(''))
   bind('logout',async()=>{
     await accountRequest('logout')
@@ -921,7 +1030,6 @@ function updateClipFooter(){
   $('loadClips').hidden=busy||(!more&&!buffered)
   $('loadClips').textContent=error&&!buffered?'Try again':'Load more'
   $('continueClips').hidden=busy||!error||!continueWith?.length
-  $('topClips').hidden=!count
   if(view==='discover'&&!footer.hidden&&!busy&&(buffered||more&&!localLoading&&!error&&feed.emptyPages<2))
     clipObserver?.observe(footer)
 }
@@ -1097,6 +1205,10 @@ bind('continueClips',()=>{
   feed.advance(feed.continueWith)
   return loadClips()
 })
+function updateTopButton(){
+  $('topClips').hidden=view!=='discover'||window.scrollY<260
+}
+window.addEventListener('scroll',updateTopButton,{passive:true})
 bind('topClips',()=>{
   window.scrollTo(0,0)
   $('query').focus({preventScroll:true})
