@@ -90,6 +90,57 @@ class GameTests(unittest.TestCase):
             res=c.getresponse()
             return res.status,res.headers,res.read()
 
+    def test_sql_statements_are_static(self):
+        # Fail on concatenation, interpolation or other computed SQL in the app.
+        import ast
+        calls=0
+        for path in Path(accounts.__file__).parent.glob("*.py"):
+            if path.name.startswith("test_"):
+                continue
+            tree=ast.parse(path.read_text(encoding="utf8"))
+            for node in ast.walk(tree):
+                if not isinstance(node,ast.Call) or not isinstance(node.func,ast.Attribute):
+                    continue
+                if node.func.attr not in ("execute","executemany","executescript"):
+                    continue
+                calls+=1
+                where=f"{path.name}:{node.lineno}"
+                self.assertTrue(node.args,where)
+                self.assertIsInstance(node.args[0],ast.Constant,where)
+                self.assertIsInstance(node.args[0].value,str,where)
+                if "?" in node.args[0].value:
+                    self.assertEqual(len(node.args),2,where)
+        self.assertGreater(calls,0)
+        with accounts.database() as db:
+            self.assertEqual(db.execute("PRAGMA trusted_schema").fetchone()[0],0)
+
+    def test_upload_space_and_release(self):
+        target=server.WORK/"incoming"
+        with patch.object(server.shutil,"disk_usage") as usage:
+            usage.return_value.free=server.UPLOAD_RESERVE+4
+            with self.assertRaises(server.Problem) as low:
+                server.receive_upload(BytesIO(b"12345"),target,5)
+            self.assertEqual(low.exception.status,507)
+            self.assertFalse(target.exists())
+            with self.assertRaises(server.Problem):
+                server.receive_upload(BytesIO(b"12"),server.WORK/"short",4)
+            self.assertEqual(server.PENDING_UPLOAD_BYTES,0)
+            def concurrent_read(size):
+                with self.assertRaises(server.Problem) as other:
+                    server.receive_upload(BytesIO(b"1"),server.WORK/"second",1)
+                self.assertEqual(other.exception.status,507)
+                return b"1234"
+            server.receive_upload(MagicMock(read=concurrent_read),target,4)
+            self.assertEqual(target.read_bytes(),b"1234")
+            self.assertEqual(server.PENDING_UPLOAD_BYTES,0)
+
+    def test_catalog_url_validation(self):
+        for url in ("https://user@gamebanana.com/mods/1","https://gamebanana.com:bad/mods/1",
+                    "https://gamebanana.com/invalid path","https://unlisted.invalid/mods/1"):
+            with self.assertRaises(catalog.ImportProblem):
+                catalog.check_url(url)
+        catalog.check_url("https://gamebanana.com/mods/1")
+
     def test_admin_requires_existing_authenticated_account(self):
         password=server.secrets.token_urlsafe(24)
         for name in ("karyeet","KARYEET"):
@@ -123,6 +174,16 @@ class GameTests(unittest.TestCase):
         self.assertEqual(len(browse(kind="video")["items"]),1)
         self.assertEqual(browse(query="missing")["items"],[])
         browse(page=-1,expected=400)
+        # Search terms, titles and names with punctuation must round-trip literally.
+        title="O'Brien's 90%_cut"
+        self.request(None,"account/display-name",cookie=other,accountId=outsider["id"],name=title)
+        self.assertEqual(self.request(None,"account/me",cookie=other)["displayName"],title)
+        accounts.save(data,{outsider["id"]},dict(name=title,duration=3),"literal")
+        for query in ("O'Brien","%_","90%_cut"):
+            self.assertEqual([x["title"] for x in browse(query=query)["items"]],[title])
+        self.request(None,"account/remove",cookie=other,item=title,expected=404)
+        self.assertEqual(len(browse(query=title)["items"]),1)
+        self.assertEqual(self.raw("GET","/admin-media/invalid-id",{"Cookie":admin})[0],404)
         accounts.save(data,{None},dict(name="Guest show",duration=3),"32")
         accounts.save(data,{None},dict(name="Guest show"),"32","Voice",dict(start=1,end=2,text="Hi"))
         guests=browse(query="Guest show")["items"]
@@ -141,6 +202,7 @@ class GameTests(unittest.TestCase):
             self.assertEqual(self.raw("GET",url,{"Cookie":cookie})[0],404)
         status,headers,blob=self.raw("GET",url,{"Cookie":admin,"Range":"bytes=0-3"})
         self.assertEqual((status,blob),(206,b"RIFF"))
+        self.assertEqual(self.raw("GET",url,{"Cookie":admin,"Sec-Fetch-Site":"cross-site"})[0],403)
         self.assertIn("no-store",headers["Cache-Control"])
         self.request(None,"account/remove",item=item["id"],cookie=admin,expected=404)
         self.request(None,"account/logout",cookie=admin)
@@ -343,6 +405,8 @@ class GameTests(unittest.TestCase):
         self.assertNotIn("Python",headers["Server"])
         self.assertEqual(self.raw("GET","/",{"Host":"untrusted.invalid"})[0],403)
         self.assertEqual(self.raw("GET","/.data/accounts.sqlite3")[0],404)
+        self.assertEqual(self.raw("GET","/",{"Content-Length":"1"})[0],400)
+        self.assertEqual(self.raw("POST","/api/editor/upload",{"X-Dub":"1"},b"file")[0],400)
         self.assertEqual(self.raw("POST","/api/account/me",{"X-Dub":"1","X-Forwarded-Proto":"http"},"{}")[0],403)
         for extra in ({"Origin":"null"},{"Origin":"https://other.invalid"},{"Sec-Fetch-Site":"cross-site"}):
             self.assertEqual(self.raw("POST","/api/account/me",{"X-Dub":"1",**extra},"{}")[0],403)
@@ -1465,8 +1529,15 @@ class GameTests(unittest.TestCase):
     @unittest.skipUnless(catalog.os.environ.get("DUB_IMAGE_TESTS")=="1","Docker image smoke test")
     def test_clip_feed_and_cache(self):
         subprocess.run(["deno","eval",r"""
-        import {ClipFeed,selectClips,cachedPages,choicerLink,voicerPacksLink,duboffLink,countLabel} from './public/clips.js'
+        import {ClipFeed,selectClips,cachedPages,choicerLink,voicerPacksLink,duboffLink,countLabel,sourceUrl} from './public/clips.js'
         const assert=(ok)=>{if(!ok)throw Error('Clip feed assertion failed')}
+        assert(sourceUrl("gamebanana","37")==="https://gamebanana.com/mods/37")
+        assert(sourceUrl("5099290","37").endsWith("?id=37"))
+        assert(sourceUrl("duboff","clip-1")==="https://app.dub-off.com/solo/clip-1")
+        assert(sourceUrl("choicervoicer","clip-1")==="https://choicervoicer.com/packs/clip-1/")
+        assert(sourceUrl("voicerpacks","clip-1")==="https://voicerpacks.com/packs/clip-1")
+        assert(!sourceUrl("unknown","37")&&!sourceUrl("gamebanana","37 extra"))
+        assert(!sourceUrl("voicerpacks","example.invalid/clip"))
         assert(countLabel({roleCount:1},"role")==="1 role")
         assert(countLabel({lineCount:7},"line")==="7 lines")
         assert(countLabel({},"role")==="Roles &mdash;")

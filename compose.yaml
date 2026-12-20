@@ -32,6 +32,9 @@ services:
       GAME_NAME: "${GAME_NAME:-}"
     command: ["python", "duboff.py"]
     init: true
+    pids_limit: 32
+    ulimits:
+      core: 0
     healthcheck:
       disable: true
     cap_drop: [ALL]
@@ -67,3 +70,9 @@ services:
       context: .
       target: tests
     network_mode: none
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    ulimits:
+      core: 0

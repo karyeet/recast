@@ -56,14 +56,19 @@ def steam_file(u):
 
 
 def check_url(url):
+    require(isinstance(url,str) and not re.search(r"[\\\x00-\x20\x7f]",url),"Unsupported file URL.")
     if re.fullmatch(re.escape(VP_SITE)+r"/(?:packs/"+VP_SLUG+r"|api/download/"+VP_VERSION+
                     r"|packs\?type=dub&origin=hosted&q=[a-zA-Z0-9_.~%+-]*&page=[0-9]{1,5})",url):
         return
     if url==CV_SITE+"/pack-index.json" or re.fullmatch(
             re.escape(CV_FILES)+r"/mods/(?:dub|voice|other)/("+CV_SLUG+r")/download/\1\.zip",url):
         return
-    u=urlsplit(url)
-    require(u.scheme=="https" and u.port in (None,443) and not u.username and
+    try:
+        u=urlsplit(url)
+        valid=u.scheme=="https" and u.port in (None,443) and u.username is None
+    except ValueError:
+        raise ImportProblem("Unsupported file URL.") from None
+    require(valid and
             (u.hostname in ("steamcommunity.com","api.steampowered.com","gamebanana.com","files.gamebanana.com")
              or re.fullmatch(r"filecache[0-9]+\.gamebanana\.com",u.hostname or "") or steam_file(u)),
             "Unsupported file host.")
@@ -159,6 +164,8 @@ def banana_results(payload):
             or not row.get("_bHasFiles") or row.get("_bIsObsolete")):
             continue
         key=str(row["_idRow"])
+        if not re.fullmatch("[0-9]{1,15}",key):
+            continue
         images=(row.get("_aPreviewMedia") or {}).get("_aImages") or [{}]
         image=images[0]
         url=image.get("_sBaseUrl","")+"/"+(image.get("_sFile530") or image.get("_sFile",""))
@@ -192,6 +199,8 @@ def workshop_results(html,app,page):
             if str(row.get("consumer_appid"))!=app or row.get("file_type")!=0 or row.get("banned"):
                 continue
             key=str(row["publishedfileid"])
+            if not re.fullmatch("[0-9]{1,15}",key):
+                continue
             try:
                 size=int(row.get("file_size") or 0)
             except (TypeError,ValueError):

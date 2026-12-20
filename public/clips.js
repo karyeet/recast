@@ -1,3 +1,18 @@
+// Build navigation targets from provider identifiers, including for cached cards.
+export function sourceUrl(source,id){
+  if(typeof id!=='string')return ''
+  if(source==='duboff'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,139}$/.test(id))
+    return 'https://app.dub-off.com/solo/'+id
+  if(source==='choicervoicer'&&/^[a-z0-9][a-z0-9-]{0,119}$/.test(id))
+    return 'https://choicervoicer.com/packs/'+id+'/'
+  if(source==='voicerpacks'&&/^[a-z0-9][a-z0-9-]{0,159}$/.test(id))
+    return 'https://voicerpacks.com/packs/'+id
+  if(!/^[0-9]{1,15}$/.test(id))return ''
+  if(source==='gamebanana')return 'https://gamebanana.com/mods/'+id
+  if(source==='5099290'||source==='5259730')return 'https://steamcommunity.com/sharedfiles/filedetails/?id='+id
+  return ''
+}
+
 export function countLabel(item,kind){
   const count=item[kind+'Count'],max=item[kind+'CountMax']
   if(!Number.isInteger(count)||count<0)return (kind==='role'?'Roles':'Lines')+' &mdash;'

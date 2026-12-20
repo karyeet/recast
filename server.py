@@ -42,6 +42,9 @@ FILES = {}
 EXAMPLE = speech.DEMO
 ANALYZER = threading.BoundedSemaphore(1)
 MAX_UPLOAD = 20 * 1024**3
+UPLOAD_RESERVE = 1024**3
+UPLOAD_LOCK = threading.Lock()
+PENDING_UPLOAD_BYTES = 0
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 WORK = None
 PENDING_REMOVALS = set()
@@ -911,6 +914,33 @@ class Room(ClipWorkspace):
                 raise Problem("Unknown lobby action.",404)
 
 
+def receive_upload(stream,path,length):
+    """Account for pending request bodies across concurrent packs, clips and takes."""
+    global PENDING_UPLOAD_BYTES
+    message="Low storage on the game server. Try again after space is freed."
+    with UPLOAD_LOCK:
+        check(shutil.disk_usage(path.parent).free >= UPLOAD_RESERVE+PENDING_UPLOAD_BYTES+length,message,507)
+        PENDING_UPLOAD_BYTES+=length
+    pending=length
+    try:
+        with path.open("xb") as dest:
+            transferred=0
+            while pending:
+                block=stream.read(min(1024**2,pending))
+                check(block,"Incomplete upload.")
+                dest.write(block)
+                pending-=len(block)
+                transferred+=len(block)
+                with UPLOAD_LOCK:
+                    PENDING_UPLOAD_BYTES-=len(block)
+                    if pending and transferred>=16*1024**2:
+                        check(shutil.disk_usage(path.parent).free >= UPLOAD_RESERVE+PENDING_UPLOAD_BYTES,message,507)
+                        transferred=0
+    finally:
+        with UPLOAD_LOCK:
+            PENDING_UPLOAD_BYTES-=pending
+
+
 def process_pack(room,data,active,upload=None,length=0):
     count_keys=[]
     catalog_key=None
@@ -933,12 +963,7 @@ def process_pack(room,data,active,upload=None,length=0):
             if upload:
                 title=label(data["name"])
                 path=folder/"uploaded.bin"
-                with path.open("wb") as dest:
-                    while length:
-                        block=upload.read(min(length,1024**2))
-                        check(block,"Upload interrupted.")
-                        dest.write(block)
-                        length-=len(block)
+                receive_upload(upload,path,length)
             else:
                 check(isinstance(room,Room),"Choose a local pack.")
                 app,item=data["source"],data["id"]
@@ -1144,7 +1169,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(self.headers.get_all(key,[]))>1:
                 self.send({"error":"Ambiguous request headers."},400)
                 return False
-        if "Transfer-Encoding" in self.headers or not self.path.startswith("/"):
+        if ("Transfer-Encoding" in self.headers or not self.path.startswith("/")
+                or (self.command=="GET" and self.headers.get("Content-Length","0")!="0")):
             self.send({"error":"Unsupported request framing."},400)
             return False
         host=self.headers.get("Host","").lower()
@@ -1283,6 +1309,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"user":None}
         check(user,"Sign in to access your library.",401)
         if op=="admin-library":
+            check(accounts.is_admin(user),"Access denied.",403)
+            accounts.throttle((("admin-library",user["id"]),120))
             return accounts.admin_library(user,data.get("query",""),data.get("kind","all"),data.get("page",0))
         if op=="remove":
             accounts.remove(user["id"],data["item"])
@@ -1334,6 +1362,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if op in ("upload","take"):
             check(op!="upload" or code=="editor","Unknown lobby action.",404)
+            check(self.headers.get("X-Meta"),"Missing media metadata.")
             data = json.loads(self.headers["X-Meta"])
             check(isinstance(data,dict),"Invalid metadata.")
             with capacity(MEDIA_UPLOADS):
@@ -1515,12 +1544,7 @@ class Handler(BaseHTTPRequestHandler):
             with scratch(WORK) as folder:
                 path = Path(folder) / "input"
                 out = Path(folder) / (token() + (".mp4" if upload else ".wav"))
-                with path.open("wb") as f:
-                    while length:
-                        block = self.rfile.read(min(1024**2, length))
-                        check(block, "Incomplete upload.")
-                        f.write(block)
-                        length -= len(block)
+                receive_upload(self.rfile,path,length)
                 if upload:
                     duration = prepare_clip(path,start,duration,out,height)
                     peaks=waveform(out)
@@ -1581,7 +1605,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
             return
-        if not path or not path.is_file():
+        if not path or path.is_symlink() or not path.is_file():
             self.send_error(404)
             return
         with path.open("rb") as f:

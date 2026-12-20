@@ -1,5 +1,5 @@
 import {setupNames} from './names.js'
-import {ClipFeed,selectClips,cachedPages,choicerLink,voicerPacksLink,duboffLink,countLabel} from './clips.js'
+import {ClipFeed,selectClips,cachedPages,choicerLink,voicerPacksLink,duboffLink,countLabel,sourceUrl} from './clips.js'
 import {workshopLink,manifestDexUrl} from './workshop.js'
 import {icon,face} from './art.js'
 import {Screen,Session,microphone,micConstraints,micEffects,micInput,micVolume,release} from './media.js'
@@ -605,7 +605,7 @@ function signIn(register=false){
 function libraryDownload(item,base){
   const filename=(item.title+'-'+(item.role||'dub')).replace(/[^a-z0-9_-]+/gi,'-')+
     (item.kind==='video'?'.mp4':'-'+Math.floor(item.start*1000)+'.wav')
-  return '<a href="'+base+item.id+'" class="btn mini" download="'+filename+'">'+icon('download')+'Download</a>'
+  return '<a href="'+base+encodeURIComponent(item.id)+'" class="btn mini" download="'+filename+'">'+icon('download')+'Download</a>'
 }
 function libraryDate(item){
   return new Date(item.created*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})
@@ -799,9 +799,9 @@ function historyRow(item,admin=false){
       <h3>${esc(item.title)}</h3>
       <small>${libraryDate(item)} · ${timestamp(Math.ceil(item.duration))}</small>
       <p>${video?'':'<b>'+esc(item.role)+' · '+timestamp(item.start)+'</b> '}${detail}</p>
-      <div class="pills">${libraryDownload(item,base)}${admin?'':button('remove'+item.id,'Remove','mini')}</div>
+      <div class="pills">${libraryDownload(item,base)}${admin?'':button('remove'+esc(item.id),'Remove','mini')}</div>
     </div>
-    <${media} controls playsinline preload="none" src="${base}${item.id}"></${media}>
+    <${media} controls playsinline preload="none" src="${base}${encodeURIComponent(item.id)}"></${media}>
   </article>`
 }
 
@@ -912,9 +912,6 @@ function renderDestination(){
     const item=feed.seen.get(key)||feed.local.get(key)
     if(item)updatePick(card.querySelector('button'),item)
   }
-}
-function sourceUrl(source,id){
-  return source==='gamebanana'?'https://gamebanana.com/mods/'+id:'https://steamcommunity.com/sharedfiles/filedetails/?id='+id
 }
 function catalogApi(op,data){return api(op,data,null,'catalog')}
 function parseLink(q){
@@ -1094,8 +1091,9 @@ function clipStats(item={},key=''){
   return '<span class="clipStats" '+(lookup?'data-count-lookup ':'')+'data-clip="'+esc(key)+'">'+badge('role','users')+badge('line','lines')+
     (item.perClip?'<em>per clip</em>':'')+'</span>'
 }
-function sourceLink(item){
-  return '<a class="btn mini" href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">Source</a>'
+function sourceLink(item,label='Source'){
+  const url=sourceUrl(item.source,item.id)
+  return url?'<a class="btn mini" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>':''
 }
 function lookupNeeded(item){
   return ['choicervoicer','gamebanana'].includes(item.source)&&
@@ -1126,7 +1124,7 @@ function clipCard(item,key){
   const card=document.createElement('article')
   card.className='card resultCard'
   card.innerHTML='<div class="thumbnail">'+(item.preview?'<img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="'+esc(item.preview)+'" alt="">':icon('movie'))+'</div>'+
-    '<span class="typeTag from'+item.source+'">'+sources[item.source]+'</span>'+
+    '<span class="typeTag from'+esc(item.source)+'">'+esc(sources[item.source]||'Clip')+'</span>'+
     '<h3>'+esc(item.title)+'</h3>'+clipStats(item,key)+'<small>'+esc(item.detail)+'</small>'+
     '<div class="pills">'+sourceLink(item)+'<button class="mini yellow">Use pack</button></div>'
   const pick=card.querySelector('button')
@@ -1317,7 +1315,7 @@ async function packDetails(item,info){
     info ||= await catalogApi('info',{id:item.id,source:item.source})
     panel('<div class="row"><h2>'+esc(info.title)+'</h2>'+button('hidePanel','Close','mini')+'</div>'+
       '<p>Each file is a separate pack. Choose one to add to the vote.</p>'+
-      '<div class="pills"><a class="btn mini" href="'+sourceUrl(item.source,item.id)+'" target="_blank" rel="noreferrer">Open GameBanana</a></div>'+
+      '<div class="pills">'+sourceLink(item,'Open GameBanana')+'</div>'+
       info.files.map((file,i)=>'<div class="row fileOption"><div><strong>'+esc(file.name)+'</strong>'+
         clipStats(file,item.source+'/'+item.id+'/'+file.id)+'<small>'+(Math.floor(file.size/100000)/10).toFixed(1)+' MB</small></div>'+
         button('version'+i,'Add to vote','yellow','',!!auth&&!votingOpen())+'</div>').join(''))

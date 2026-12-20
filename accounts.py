@@ -33,6 +33,7 @@ def database():
     with contextlib.closing(sqlite3.connect(ROOT/"accounts.sqlite3",timeout=10)) as db:
         db.row_factory=sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
         with db:
             yield db
 
@@ -242,8 +243,13 @@ def admin_library(user,query,kind,page):
                 more=len(rows)>size)
 
 
+def valid_media_id(item):
+    # save() generates a 24-byte random ID and an encoder-selected suffix.
+    return isinstance(item,str) and re.fullmatch(r"[A-Za-z0-9_-]{32}\.(?:wav|mp4)",item)
+
+
 def admin_lookup(user,item):
-    if not is_admin(user):
+    if not is_admin(user) or not valid_media_id(item):
         return None
     with database() as db:
         row=db.execute("SELECT id FROM media WHERE id=?",(item,)).fetchone()
@@ -251,12 +257,16 @@ def admin_lookup(user,item):
 
 
 def lookup(user,item):
+    if not valid_media_id(item):
+        return None
     with database() as db:
         row=db.execute("SELECT media FROM library WHERE user=? AND media=?",(user,item)).fetchone()
     return ROOT/row[0] if row else None
 
 
 def remove(user,item):
+    if not valid_media_id(item):
+        raise AccountError("Recording not found.",404)
     with database() as db:
         if not db.execute("DELETE FROM library WHERE user=? AND media=?",(user,item)).rowcount:
             raise AccountError("Recording not found.",404)
