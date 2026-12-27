@@ -1,5 +1,6 @@
 services:
   game:
+    restart: unless-stopped
     build:
       context: .
       target: game
@@ -24,6 +25,7 @@ services:
       - ./config:/app/config:ro
 
   scenes:
+    restart: unless-stopped
     profiles: ["scenes"]
     build:
       context: .
@@ -43,6 +45,7 @@ services:
       - ./.data/scenes:/app/.data/scenes
 
   voicerpacks:
+    restart: unless-stopped
     profiles: ["voicerpacks"]
     build:
       context: .
@@ -65,6 +68,7 @@ services:
       - ./.data/voicerpacks:/app/.data/voicerpacks
 
   tests:
+    restart: unless-stopped
     profiles: ["test"]
     build:
       context: .
